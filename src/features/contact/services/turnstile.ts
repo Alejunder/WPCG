@@ -23,27 +23,45 @@ export async function verifyTurnstileToken(
   token: string,
   remoteIp?: string,
 ): Promise<{ success: boolean }> {
-  const secret = process.env.TURNSTILE_SECRET_KEY
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim()
   if (!secret) {
     throw new ContactError('TURNSTILE_FAILED', 'Missing TURNSTILE_SECRET_KEY')
   }
 
-  const body = new URLSearchParams()
-  body.set('secret', secret)
-  body.set('response', token)
-  if (remoteIp && remoteIp !== 'unknown') body.set('remoteip', remoteIp)
+  const payload: Record<string, string> = {
+    secret,
+    response: token,
+  }
+  if (remoteIp && remoteIp !== 'unknown') {
+    payload.remoteip = remoteIp
+  }
 
   let response: Response
   try {
-    response = await fetch(VERIFY_URL, { method: 'POST', body })
+    response = await fetch(VERIFY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
   } catch {
     throw new ContactError('TURNSTILE_FAILED', 'Turnstile verification request failed')
   }
 
   if (!response.ok) {
-    throw new ContactError('TURNSTILE_FAILED', `Turnstile responded ${response.status}`)
+    const detail = (await response.text().catch(() => '')).slice(0, 300)
+    throw new ContactError(
+      'TURNSTILE_FAILED',
+      detail
+        ? `Turnstile responded ${response.status}: ${detail}`
+        : `Turnstile responded ${response.status}`,
+    )
   }
 
   const data = (await response.json()) as TurnstileVerifyResponse
-  return { success: data.success === true }
+  if (data.success !== true) {
+    console.error('[contact.turnstile] verification rejected', data['error-codes'] ?? [])
+    return { success: false }
+  }
+
+  return { success: true }
 }
