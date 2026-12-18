@@ -84,7 +84,7 @@ export async function sendContact(
       return { status: 'error', message: 'errTurnstile' }
     }
 
-    // 4. Send company email, then 5. customer confirmation.
+    // 4. Send company email (critical), then 5. customer confirmation (best-effort).
     const submittedAt = new Date()
     await sendNotificationEmail({
       name: data.name,
@@ -95,12 +95,23 @@ export async function sendContact(
       message: data.message,
       submittedAt,
     })
-    await sendConfirmationEmail({
-      name: data.name,
-      email: data.email,
-      subject: data.subject,
-      locale,
-    })
+
+    // The company notification is already delivered; a confirmation failure
+    // (e.g. provider burst limit) must not return an error that would prompt
+    // the user to resubmit duplicate enquiries.
+    try {
+      await sendConfirmationEmail({
+        name: data.name,
+        email: data.email,
+        subject: data.subject,
+        locale,
+      })
+    } catch (confirmError) {
+      console.error(
+        '[contact.sendContact] confirmation email failed (notification already delivered)',
+        confirmError,
+      )
+    }
 
     // 6. Typed success.
     return { status: 'success' }

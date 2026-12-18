@@ -93,10 +93,27 @@ describe('sendContact server action', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
-  it('returns a generic error (no internals) when email sending throws', async () => {
+  it('returns a generic error (no internals) when notification email throws', async () => {
     notify.mockRejectedValue(new Error('resend down'))
     const result = await sendContact(IDLE, buildFormData())
     expect(result).toEqual({ status: 'error', message: 'errGeneric' })
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('still returns success and logs when confirmation email fails after notification succeeds', async () => {
+    const confirmError = new Error('resend rate limit')
+    confirm.mockRejectedValue(confirmError)
+    const errorSpy = vi.spyOn(console, 'error')
+
+    const result = await sendContact(IDLE, buildFormData())
+
+    expect(result).toEqual({ status: 'success' })
+    expect(notify).toHaveBeenCalledOnce()
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('confirmation'),
+      confirmError,
+    )
   })
 
   it('rejects when the privacy policy is not accepted', async () => {

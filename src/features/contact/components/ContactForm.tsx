@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useEffect, useRef, useState } from 'react'
+import { startTransition, useActionState, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -11,6 +11,26 @@ import styles from './ContactForm.module.css'
 
 const INITIAL_STATE: ContactResult = { status: 'idle' }
 const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ''
+
+interface FormValues {
+  name: string
+  email: string
+  phone: string
+  company: string
+  subject: string
+  message: string
+  privacyAccepted: boolean
+}
+
+const INITIAL_VALUES: FormValues = {
+  name: '',
+  email: '',
+  phone: '',
+  company: '',
+  subject: '',
+  message: '',
+  privacyAccepted: false,
+}
 
 // ---------------------------------------------------------------------------
 // Field wrapper
@@ -55,33 +75,61 @@ export default function ContactForm() {
   const t = useTranslations('ContactForm')
   const locale = useLocale()
 
-  const [state, formAction, isPending] = useActionState(sendContact, INITIAL_STATE)
-
+  const [values, setValues] = useState<FormValues>(INITIAL_VALUES)
   const [errors, setErrors] = useState<ContactFieldErrors>({})
   const [token, setToken] = useState('')
   const turnstileRef = useRef<TurnstileInstance>(null)
 
-  // Sync field errors from the server result; reset the widget when the token
-  // was consumed or rejected so a fresh challenge is available for a retry.
-  useEffect(() => {
-    if (state.status === 'error') {
-      setErrors(state.fieldErrors ?? {})
-      if (state.message === 'errTurnstile' || state.message === 'errGeneric') {
-        turnstileRef.current?.reset()
-        setToken('')
+  const [state, formAction, isPending] = useActionState(
+    async (prevState: ContactResult, formData: FormData): Promise<ContactResult> => {
+      const result = await sendContact(prevState, formData)
+      if (result.status === 'error') {
+        setErrors(result.fieldErrors ?? {})
+        if (result.message === 'errTurnstile' || result.message === 'errGeneric') {
+          turnstileRef.current?.reset()
+          setToken('')
+        }
+      } else {
+        setErrors({})
       }
-    } else {
-      setErrors({})
-    }
-  }, [state])
+      return result
+    },
+    INITIAL_STATE,
+  )
 
   function clearFieldError(name: string) {
     setErrors((prev) => (prev[name as keyof ContactFieldErrors] ? { ...prev, [name]: undefined } : prev))
   }
 
+  function handleTextChange(
+    name: Exclude<keyof FormValues, 'privacyAccepted'>,
+    value: string,
+  ) {
+    setValues((prev) => ({ ...prev, [name]: value }))
+    clearFieldError(name)
+  }
+
+  function handlePrivacyChange(checked: boolean) {
+    setValues((prev) => ({ ...prev, privacyAccepted: checked }))
+    clearFieldError('privacyAccepted')
+  }
+
   function fieldError(name: keyof ContactFieldErrors): string | undefined {
     const key = errors[name]?.[0]
     return key ? t(key) : undefined
+  }
+
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (isPending) return
+    // Submit via startTransition instead of `<form action={formAction}>` so
+    // React 19 does not call `form.reset()` and wipe user input (especially
+    // checkboxes, whose `defaultChecked` is not updated on controlled changes)
+    // when the server action returns an error.
+    const formData = new FormData(event.currentTarget)
+    startTransition(() => {
+      formAction(formData)
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -117,7 +165,7 @@ export default function ContactForm() {
   const showBanner = state.status === 'error'
 
   return (
-    <form action={formAction} className={styles.form} noValidate aria-label={t('formAriaLabel')}>
+    <form onSubmit={handleSubmit} className={styles.form} noValidate aria-label={t('formAriaLabel')}>
       {/* Hidden context inputs */}
       <input type="hidden" name="locale" value={locale} />
       <input type="hidden" name="turnstileToken" value={token} />
@@ -144,7 +192,8 @@ export default function ContactForm() {
           name="name"
           type="text"
           className={`${styles.input} ${errors.name ? styles.inputError : ''}`}
-          onChange={() => clearFieldError('name')}
+          value={values.name}
+          onChange={(e) => handleTextChange('name', e.target.value)}
           placeholder={t('placeholderName')}
           aria-describedby={errors.name ? 'name-error' : undefined}
           aria-invalid={errors.name ? true : undefined}
@@ -161,7 +210,8 @@ export default function ContactForm() {
           name="email"
           type="email"
           className={`${styles.input} ${errors.email ? styles.inputError : ''}`}
-          onChange={() => clearFieldError('email')}
+          value={values.email}
+          onChange={(e) => handleTextChange('email', e.target.value)}
           placeholder={t('placeholderEmail')}
           aria-describedby={errors.email ? 'email-error' : undefined}
           aria-invalid={errors.email ? true : undefined}
@@ -180,7 +230,8 @@ export default function ContactForm() {
               name="phone"
               type="tel"
               className={`${styles.input} ${errors.phone ? styles.inputError : ''}`}
-              onChange={() => clearFieldError('phone')}
+              value={values.phone}
+              onChange={(e) => handleTextChange('phone', e.target.value)}
               placeholder={t('placeholderPhone')}
               aria-describedby={errors.phone ? 'phone-error' : undefined}
               aria-invalid={errors.phone ? true : undefined}
@@ -198,7 +249,8 @@ export default function ContactForm() {
               name="company"
               type="text"
               className={`${styles.input} ${errors.company ? styles.inputError : ''}`}
-              onChange={() => clearFieldError('company')}
+              value={values.company}
+              onChange={(e) => handleTextChange('company', e.target.value)}
               placeholder={t('placeholderCompany')}
               aria-describedby={errors.company ? 'company-error' : undefined}
               aria-invalid={errors.company ? true : undefined}
@@ -216,7 +268,8 @@ export default function ContactForm() {
           name="subject"
           type="text"
           className={`${styles.input} ${errors.subject ? styles.inputError : ''}`}
-          onChange={() => clearFieldError('subject')}
+          value={values.subject}
+          onChange={(e) => handleTextChange('subject', e.target.value)}
           placeholder={t('placeholderSubject')}
           aria-describedby={errors.subject ? 'subject-error' : undefined}
           aria-invalid={errors.subject ? true : undefined}
@@ -232,7 +285,8 @@ export default function ContactForm() {
           name="message"
           rows={5}
           className={`${styles.textarea} ${errors.message ? styles.inputError : ''}`}
-          onChange={() => clearFieldError('message')}
+          value={values.message}
+          onChange={(e) => handleTextChange('message', e.target.value)}
           placeholder={t('placeholderMessage')}
           aria-describedby={errors.message ? 'message-error' : undefined}
           aria-invalid={errors.message ? true : undefined}
@@ -249,7 +303,8 @@ export default function ContactForm() {
             name="privacyAccepted"
             type="checkbox"
             className={styles.checkbox}
-            onChange={() => clearFieldError('privacyAccepted')}
+            checked={values.privacyAccepted}
+            onChange={(e) => handlePrivacyChange(e.target.checked)}
             aria-describedby={errors.privacyAccepted ? 'privacyAccepted-error' : undefined}
             aria-invalid={errors.privacyAccepted ? true : undefined}
             disabled={isPending}
